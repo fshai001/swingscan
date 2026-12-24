@@ -75,6 +75,65 @@ def analyse(s, d):
         rr=r((high52 - p) / risk), patterns=patterns,
         bars=[[r(x) for x in row] for row in zip(o[-60:], h[-60:], l[-60:], c[-60:])])
 
+def rsi2(c):
+    g = c.diff()
+    up = g.clip(lower=0).ewm(alpha=0.5).mean().iloc[-1]
+    dn = -g.clip(upper=0).ewm(alpha=0.5).mean().iloc[-1]
+    return 100 * up / (up + dn) if up + dn else 50
+
+def pullback(d):
+    ema = d.close.ewm(span=20).mean()
+    touched = (d.low.iloc[-4:-1] <= ema.iloc[-4:-1]).any()
+    if touched and d.close.iloc[-1] > d.high.iloc[-2]:
+        return d.low.iloc[-5:].min()
+
+def rsi_dip(d):
+    if rsi2(d.close.iloc[-30:]) < 10:
+        return d.close.iloc[-1] * 0.94
+
+def new_high(d):
+    if d.close.iloc[-1] > d.high.iloc[-250:-1].max() and e.volume_ok(d):
+        return d.low.iloc[-10:].min()
+
+STRATS = dict(e.STRATEGIES, **{"Pullback to 20 EMA": pullback, "RSI dip": rsi_dip, "52-week high": new_high})
+HOLDS = (5, 10, 20)
+
+def signals(d, fn):
+    out = {}
+    for i in range(200, len(d)):
+        past = d.iloc[max(0, i - 250):i + 1]
+        if e.uptrend(past):
+            stop = fn(past)
+            if stop is not None:
+                out[i] = float(stop)
+    return out
+
+def trades(a, sig, hold, market):
+    """a = (dates, open, high, low, close). Returns (entry date, net return)."""
+    dates, o, h, l, c = a
+    out, free = [], 0
+    for i in sorted(sig):
+        if i < free or i + hold >= len(c) or (market and not market.get(dates[i])):
+            continue
+        entry, stop = o[i + 1], sig[i]
+        if not 0 < (entry - stop) / entry <= 0.08:
+            continue
+        target = entry + 2 * (entry - stop)
+        for j in range(i + 1, i + 1 + hold):
+            if l[j] <= stop:
+                price = min(o[j], stop); break
+            if h[j] >= target:
+                price = max(o[j], target); break
+        else:
+            price = c[j]
+        out.append((dates[i + 1], price / entry - 1 - e.COST))
+        free = j + 1
+    return out
+
+def summary(r):
+    return {"trades": len(r), "win": sum(x > 0 for x in r) / len(r) if r else 0,
+            "avg": float(sum(r) / len(r)) if r else 0}
+
 def main():
     env = os.environ
     api = SmartConnect(api_key=env["ANGEL_API_KEY"])
@@ -86,39 +145,65 @@ def main():
     tokens = {r["symbol"][:-3]: r["token"] for r in master
               if r["exch_seg"] == "NSE" and r["symbol"].endswith("-EQ")}
     symbols, source = universe()
-    history = {k: [] for k in e.STRATEGIES}
-    found, checked, stocks = [], 0, []
-    for s in symbols:
+    symbols = list(symbols)
+    manual = []
+    if os.path.exists("watchlist.csv"):
+        manual = [x for x in pd.read_csv("watchlist.csv").Symbol.str.strip().str.upper() if x not in symbols]
+    nifty = e.candles(api, "99926000")
+    above = nifty.close > nifty.close.rolling(50).mean()
+    market = {str(k)[:10]: bool(v) for k, v in zip(nifty.date, above)}
+    if not market:
+        raise SystemExit("No Nifty data")
+    today = str(nifty.date.iloc[-1])[:10]
+    cutoff = str(dt.date.today() - dt.timedelta(days=365))
+    results = {(n, h, m): [] for n in STRATS for h in HOLDS for m in (False, True)}
+    found, stocks, checked = [], [], 0
+    for s in symbols + manual:
         try:
             d = e.candles(api, tokens[s])
             time.sleep(0.6)
             if len(d) < 260:
                 continue
+            info = analyse(s, d)
+            info["manual"] = s in manual
+            stocks.append(info)
+            if s in manual:
+                continue
             checked += 1
-            stocks.append(analyse(s, d))
-            for name, fn in e.STRATEGIES.items():
-                history[name] += e.backtest(d, fn)
-                stop = fn(d.iloc[-251:]) if e.uptrend(d) else None
-                price = float(d.close.iloc[-1])
-                if stop is not None and 0 < (price - stop) / price <= 0.08:
-                    found.append((s, name, price, float(stop), str(d.date.iloc[-1])[:10]))
+            a = ([str(x)[:10] for x in d.date],) + tuple(d[k].to_numpy(float) for k in ["open", "high", "low", "close"])
+            for n, fn in STRATS.items():
+                sig = signals(d, fn)
+                for h in HOLDS:
+                    for m in (False, True):
+                        results[n, h, m] += trades(a, sig, h, market if m else None)
+                last = len(d) - 1
+                if last in sig and a[0][last] == today:
+                    found.append((s, n, info["price"], sig[last]))
         except Exception as ex:
             print(s, ex)
     if not checked:
-        raise SystemExit("No symbols checked: fill shariah.csv")
-
-    stats = {n: {"trades": len(r), "win": sum(x > 0 for x in r) / len(r) if r else 0,
-                 "avg": float(sum(r) / len(r)) if r else 0} for n, r in history.items()}
+        raise SystemExit("No symbols checked")
+    stats = {}
+    for n in STRATS:
+        def split(k):
+            return ([r for t, r in results[k] if t < cutoff], [r for t, r in results[k] if t >= cutoff])
+        keys = [(n, h, m) for h in HOLDS for m in (False, True)]
+        # choose on older data only, then judge on the last 12 months
+        best = max(keys, key=lambda k: summary(split(k)[0])["avg"] if len(split(k)[0]) >= 30 else -9)
+        old, new = map(summary, split(best))
+        ok = all(x["trades"] >= 30 and x["avg"] > 0 for x in (old, new))
+        stats[n] = dict(hold=best[1], market=best[2], old=old, new=new, ok=ok)
     capital = float(env.get("CAPITAL") or 100000)
     picks = []
-    for s, name, price, stop, date in found:
-        st, risk = stats[name], price - stop
-        qty = int(min(capital * 0.01 / risk, capital * 0.2 / price))
-        if st["trades"] >= e.MIN_TRADES and st["avg"] > 0 and qty:
-            picks.append(dict(symbol=s, strategy=name, date=date, buy=round(price, 1),
-                              stop=round(stop, 1), target=round(price + 2 * risk, 1), qty=qty))
-    data = dict(run=str(dt.date.today()), checked=checked, total=len(symbols),
-                stats=stats, picks=picks, stocks=stocks, source=source)
+    for s, n, price, stop in found:
+        st, risk = stats[n], price - stop
+        if st["ok"] and (not st["market"] or market.get(today)) and 0 < risk / price <= 0.08:
+            qty = int(min(capital * 0.01 / risk, capital * 0.2 / price))
+            if qty:
+                picks.append(dict(symbol=s, strategy=n, date=today, buy=price, stop=round(stop, 1),
+                                  target=round(price + 2 * risk, 1), qty=qty, hold=st["hold"]))
+    data = dict(run=str(dt.date.today()), checked=checked, total=len(symbols), stats=stats,
+                picks=picks, stocks=stocks, source=source, marketUp=market.get(today, False))
     open("site/data.enc", "wb").write(encrypt(data, env["APP_PASSCODE"]))
     e.notify(f"SwingScan: {len(picks)} pick(s), {checked}/{len(symbols)} checked. Open the app.")
 
