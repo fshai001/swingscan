@@ -1,0 +1,35 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SwingScan</title><link rel="manifest" href="manifest.json">
+<style>
+:root{color-scheme:light dark}body{font:16px system-ui;max-width:480px;margin:auto;padding:16px}
+.c{border:1px solid #8886;border-radius:12px;padding:14px;margin:12px 0}
+input,button{font:inherit;padding:10px;width:100%;box-sizing:border-box;margin:4px 0}
+small{opacity:.7}
+</style></head><body>
+<h1>SwingScan</h1>
+<div id="lock"><input id="p" type="password" placeholder="Passcode"><button id="b">Open</button></div>
+<div id="out"></div>
+<small>Signals from past price patterns, not advice. Losses are possible.</small>
+<script>
+const $=id=>document.getElementById(id);
+function card(lines){const c=document.createElement('div');c.className='c';
+ for(const t of lines){const d=document.createElement('div');d.textContent=t;c.append(d)}$('out').append(c)}
+$('b').onclick=async()=>{
+ try{
+  const r=await fetch('data.enc',{cache:'no-store'});if(!r.ok)throw 0;
+  const a=new Uint8Array(await r.arrayBuffer());
+  const base=await crypto.subtle.importKey('raw',new TextEncoder().encode($('p').value),'PBKDF2',false,['deriveKey']);
+  const key=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:a.slice(0,16),iterations:200000},
+   base,{name:'AES-GCM',length:256},false,['decrypt']);
+  const d=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:a.slice(16,28)},key,a.slice(28))));
+  $('lock').hidden=true;$('out').textContent='';
+  card([`Last scan: ${d.run}`,`Checked ${d.checked} of ${d.total} stocks`]);
+  if(!d.picks.length)card(['No qualifying setup. Stay in cash.']);
+  for(const x of d.picks)card([`${x.symbol} · ${x.strategy}`,`Price date ${x.date}`,
+   `Buy near ₹${x.buy} · Qty ${x.qty}`,`Stop ₹${x.stop} · Target ₹${x.target}`,'Exit by day 5']);
+  for(const [n,s] of Object.entries(d.stats))card([`${n} track record`,
+   `${s.trades} past trades, ${Math.round(s.win*100)}% won`,`Average ${(s.avg*100).toFixed(2)}% after costs`]);
+ }catch(e){$('out').textContent='Could not open. Check the passcode, or run the first scan.'}
+};
+</script></body></html>
