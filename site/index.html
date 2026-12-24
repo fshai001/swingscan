@@ -2,34 +2,47 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SwingScan</title><link rel="manifest" href="manifest.json">
 <style>
-:root{color-scheme:light dark}body{font:16px system-ui;max-width:480px;margin:auto;padding:16px}
-.c{border:1px solid #8886;border-radius:12px;padding:14px;margin:12px 0}
-input,button{font:inherit;padding:10px;width:100%;box-sizing:border-box;margin:4px 0}
-small{opacity:.7}
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;font:15px system-ui;background:#0b1020;color:#e8ecf5;padding:0 14px 90px}
+header{position:sticky;top:0;background:#0b1020;padding:14px 0;font-size:22px;font-weight:700;display:flex;justify-content:space-between}
+.c{background:#161d33;border-radius:16px;padding:14px;margin:10px 0}
+.r{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.g{color:#2ecc8f}.b{color:#ff6b6b}.m{color:#8b95ad;font-size:13px}.big{font-size:30px;font-weight:700}
+input,button{font:inherit;width:100%;padding:12px;border-radius:12px;border:0;background:#222b47;color:inherit;margin:5px 0}
+.p{background:#3b6cff}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#161d33;padding:6px}
+nav button{background:none;color:#8b95ad}nav button.on{color:#fff;background:#222b47}
+svg{display:block}
 </style></head><body>
-<h1>SwingScan</h1>
-<div id="lock"><input id="p" type="password" placeholder="Passcode"><button id="b">Open</button></div>
-<div id="out"></div>
-<small>Signals from past price patterns, not advice. Losses are possible.</small>
+<header>SwingScan<span class="m" id="date"></span></header>
+<main id="v"></main><nav id="nav" hidden></nav>
 <script>
-const $=id=>document.getElementById(id);
-function card(lines){const c=document.createElement('div');c.className='c';
- for(const t of lines){const d=document.createElement('div');d.textContent=t;c.append(d)}$('out').append(c)}
-$('b').onclick=async()=>{
- try{
-  const r=await fetch('data.enc',{cache:'no-store'});if(!r.ok)throw 0;
-  const a=new Uint8Array(await r.arrayBuffer());
-  const base=await crypto.subtle.importKey('raw',new TextEncoder().encode($('p').value),'PBKDF2',false,['deriveKey']);
-  const key=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:a.slice(0,16),iterations:200000},
-   base,{name:'AES-GCM',length:256},false,['decrypt']);
-  const d=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:a.slice(16,28)},key,a.slice(28))));
-  $('lock').hidden=true;$('out').textContent='';
-  card([`Last scan: ${d.run}`,`Checked ${d.checked} of ${d.total} stocks`]);
-  if(!d.picks.length)card(['No qualifying setup. Stay in cash.']);
-  for(const x of d.picks)card([`${x.symbol} · ${x.strategy}`,`Price date ${x.date}`,
-   `Buy near ₹${x.buy} · Qty ${x.qty}`,`Stop ₹${x.stop} · Target ₹${x.target}`,'Exit by day 5']);
-  for(const [n,s] of Object.entries(d.stats))card([`${n} track record`,
-   `${s.trades} past trades, ${Math.round(s.win*100)}% won`,`Average ${(s.avg*100).toFixed(2)}% after costs`]);
- }catch(e){$('out').textContent='Could not open. Check the passcode, or run the first scan.'}
-};
+const $=i=>document.getElementById(i),V=$('v');let D,tab='Home';
+const store={get(){try{return localStorage.getItem('pc')}catch(e){return null}},
+ set(x){try{x?localStorage.setItem('pc',x):localStorage.removeItem('pc')}catch(e){}}};
+async function load(pc){
+ const r=await fetch('data.enc?'+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;
+ const a=new Uint8Array(await r.arrayBuffer());
+ const k0=await crypto.subtle.importKey('raw',new TextEncoder().encode(pc),'PBKDF2',false,['deriveKey']);
+ const k=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:a.slice(0,16),iterations:200000},k0,{name:'AES-GCM',length:256},false,['decrypt']);
+ D=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:a.slice(16,28)},k,a.slice(28))));
+ store.set(pc);$('nav').hidden=false;$('date').textContent=D.run;show(tab)}
+function lock(msg){$('nav').hidden=true;V.innerHTML=`<div class="c"><div>${msg||'Enter your passcode once'}</div><input id="pc" type="password"><button class="p" id="go">Unlock</button></div>`;
+ $('go').onclick=()=>load($('pc').value).catch(()=>lock('Could not open. Check passcode or internet.'))}
+function spark(h,w,ht){const lo=Math.min(...h),s=Math.max(...h)-lo||1;
+ const p=h.map((y,i)=>`${i/(h.length-1)*w},${ht-2-(y-lo)/s*(ht-4)}`).join(' ');
+ return `<svg width="${w==300?'100%':w}" height="${ht}" viewBox="0 0 ${w} ${ht}" preserveAspectRatio="none"><polyline fill="none" stroke="${h.at(-1)>=h[0]?'#2ecc8f':'#ff6b6b'}" stroke-width="2" points="${p}"/></svg>`}
+const pct=x=>`<span class="${x>=0?'g':'b'}">${x>=0?'+':''}${x}%</span>`;
+const row=s=>`<div class="c r" onclick="detail('${s.symbol}')"><div style="width:35%"><b>${s.symbol}</b><div class="m">${s.up?'Uptrend':'No uptrend'}</div></div>${spark(s.hist,90,34)}<div style="text-align:right">₹${s.price}<br>${pct(s.change)}</div></div>`;
+const pick=x=>`<div class="c" onclick="detail('${x.symbol}')"><div class="r"><b>${x.symbol}</b><span class="m">${x.strategy} · ${x.date}</span></div><div class="r"><span>Buy<br><b>₹${x.buy}</b></span><span class="b">Stop<br><b>₹${x.stop}</b></span><span class="g">Target<br><b>₹${x.target}</b></span><span>Qty<br><b>${x.qty}</b></span></div><div class="m">Exit by day 5</div></div>`;
+const picks=()=>D.picks.map(pick).join('')||'<div class="c">No qualifying setup today. Stay in cash.</div>';
+function detail(n){const s=(D.stocks||[]).find(x=>x.symbol==n);if(!s)return;
+ V.innerHTML=`<button onclick="show(tab)">← Back</button><div class="c"><b>${n}</b><div class="big">₹${s.price}</div>${pct(s.change)} today${spark(s.hist,300,160)}<div class="m">Last ${s.hist.length} sessions · High ₹${Math.max(...s.hist)} · Low ₹${Math.min(...s.hist)}</div></div>`+D.picks.filter(x=>x.symbol==n).map(pick).join('');scrollTo(0,0)}
+function show(t){tab=t;const S=[...(D.stocks||[])].sort((a,b)=>b.change-a.change);
+ $('nav').innerHTML=['Home','Picks','Stocks','More'].map(n=>`<button class="${n==t?'on':''}" onclick="show('${n}')">${n}</button>`).join('');
+ if(t=='Home')V.innerHTML=`<div class="c"><div class="m">Today's picks</div><div class="big">${D.picks.length}</div><div class="m">${D.checked} of ${D.total} stocks checked · ${S.filter(s=>s.up).length} in uptrend</div></div><h3>Top movers</h3>`+(S.slice(0,3).map(row).join('')||'<div class="c">Run the scan again to load prices.</div>');
+ if(t=='Picks')V.innerHTML=picks();
+ if(t=='Stocks'){V.innerHTML='<input id="q" placeholder="Search stock"><div id="l"></div>';const f=()=>$('l').innerHTML=S.filter(s=>s.symbol.includes($('q').value.toUpperCase())).map(row).join('');$('q').oninput=f;f()}
+ if(t=='More')V.innerHTML=Object.entries(D.stats).map(([n,s])=>`<div class="c"><b>${n}</b><div>${s.trades} past trades · ${Math.round(s.win*100)}% won</div><div>Average ${pct(+(s.avg*100).toFixed(2))} per trade after costs</div></div>`).join('')+`<button class="p" onclick="load(store.get()).catch(()=>alert('Refresh failed'))">Refresh</button><button onclick="store.set('');lock()">Lock and forget passcode</button><p class="m">Signals come from past price patterns. This is not advice and losses are possible.</p>`}
+const saved=store.get();saved?load(saved).catch(()=>lock()):lock();
 </script></body></html>
