@@ -1,0 +1,28 @@
+name: scan
+on:
+  schedule: [{cron: "0 11 * * 1-5"}]   # 4:30 pm IST
+  workflow_dispatch:
+permissions: {contents: read, pages: write, id-token: write}
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    environment: {name: github-pages}
+    env:
+      TZ: Asia/Kolkata
+      ANGEL_API_KEY: ${{ secrets.ANGEL_API_KEY }}
+      ANGEL_CLIENT_ID: ${{ secrets.ANGEL_CLIENT_ID }}
+      ANGEL_PIN: ${{ secrets.ANGEL_PIN }}
+      ANGEL_TOTP_SECRET: ${{ secrets.ANGEL_TOTP_SECRET }}
+      TG_TOKEN: ${{ secrets.TG_TOKEN }}
+      TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+      APP_PASSCODE: ${{ secrets.APP_PASSCODE }}
+      CAPITAL: ${{ secrets.CAPITAL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install smartapi-python pyotp pandas requests logzero websocket-client cryptography
+      - run: python run.py
+      - uses: actions/upload-pages-artifact@v3
+        with: {path: site}
+      - uses: actions/deploy-pages@v4
