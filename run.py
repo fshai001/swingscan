@@ -6,6 +6,21 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 import engine as e
 
+_fetch = e.candles
+
+def _retry(api, token):
+    for attempt in range(4):
+        time.sleep(2 * attempt + 1)
+        try:
+            d = _fetch(api, token)
+            if len(d):
+                return d
+        except Exception as ex:
+            print(ex)
+    return _fetch(api, token)
+
+e.candles = _retry
+
 def encrypt(data, passcode):
     salt, iv = os.urandom(16), os.urandom(12)
     key = PBKDF2HMAC(hashes.SHA256(), 32, salt, 200000).derive(passcode.encode())
