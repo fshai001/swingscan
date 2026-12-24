@@ -29,20 +29,27 @@ async function load(pc){
  store.set(pc);$('nav').hidden=false;$('date').textContent=D.run;show(tab)}
 function lock(msg){$('nav').hidden=true;V.innerHTML=`<div class="c"><div>${msg||'Enter your passcode once'}</div><input id="pc" type="password"><button class="p" id="go">Unlock</button></div>`;
  $('go').onclick=()=>load($('pc').value).catch(()=>lock('Could not open. Check passcode or internet.'))}
-function spark(h,w,ht){const lo=Math.min(...h),s=Math.max(...h)-lo||1;
- const p=h.map((y,i)=>`${i/(h.length-1)*w},${ht-2-(y-lo)/s*(ht-4)}`).join(' ');
- return `<svg width="${w==300?'100%':w}" height="${ht}" viewBox="0 0 ${w} ${ht}" preserveAspectRatio="none"><polyline fill="none" stroke="${h.at(-1)>=h[0]?'#2ecc8f':'#ff6b6b'}" stroke-width="2" points="${p}"/></svg>`}
+function spark(x,w,ht){const c=x.map(b=>b[3]),lo=Math.min(...c),s=Math.max(...c)-lo||1;
+ return `<svg width="${w}" height="${ht}"><polyline fill="none" stroke="${c.at(-1)>=c[0]?'#2ecc8f':'#ff6b6b'}" stroke-width="2" points="${c.map((y,i)=>`${i/(c.length-1)*w},${ht-2-(y-lo)/s*(ht-4)}`).join(' ')}"/></svg>`}
+function chart(s){const B=s.bars,lo=Math.min(s.stop,...B.map(b=>b[2])),hi=Math.max(...B.map(b=>b[1])),Y=v=>200-(v-lo)/(hi-lo||1)*195;
+ const line=(v,col)=>`<line x1="0" x2="360" y1="${Y(v)}" y2="${Y(v)}" stroke="${col}" stroke-dasharray="4"/>`;
+ return `<svg width="100%" viewBox="0 0 360 205">`+B.map((b,i)=>{const k=b[3]>=b[0]?'#2ecc8f':'#ff6b6b',x=i*6+3;
+  return `<line x1="${x}" x2="${x}" y1="${Y(b[1])}" y2="${Y(b[2])}" stroke="${k}"/><rect x="${x-2}" width="4" y="${Y(Math.max(b[0],b[3]))}" height="${Math.max(1,Math.abs(Y(b[0])-Y(b[3])))}" fill="${k}"/>`}).join('')+line(s.stop,'#ff6b6b')+line(s.res,'#ffc857')+'</svg><div class="m">Dashed: red = stop, yellow = resistance</div>'}
 const pct=x=>`<span class="${x>=0?'g':'b'}">${x>=0?'+':''}${x}%</span>`;
-const row=s=>`<div class="c r" onclick="detail('${s.symbol}')"><div style="width:35%"><b>${s.symbol}</b><div class="m">${s.up?'Uptrend':'No uptrend'}</div></div>${spark(s.hist,90,34)}<div style="text-align:right">₹${s.price}<br>${pct(s.change)}</div></div>`;
+const row=s=>`<div class="c r" onclick="detail('${s.symbol}')"><div style="width:35%"><b>${s.symbol}</b><div class="m">${s.up?'Uptrend':'No uptrend'}</div></div>${spark(s.bars,90,34)}<div style="text-align:right">₹${s.price}<br>${pct(s.change)}</div></div>`;
 const pick=x=>`<div class="c" onclick="detail('${x.symbol}')"><div class="r"><b>${x.symbol}</b><span class="m">${x.strategy} · ${x.date}</span></div><div class="r"><span>Buy<br><b>₹${x.buy}</b></span><span class="b">Stop<br><b>₹${x.stop}</b></span><span class="g">Target<br><b>₹${x.target}</b></span><span>Qty<br><b>${x.qty}</b></span></div><div class="m">Exit by day 5</div></div>`;
 const picks=()=>D.picks.map(pick).join('')||'<div class="c">No qualifying setup today. Stay in cash.</div>';
-function detail(n){const s=(D.stocks||[]).find(x=>x.symbol==n);if(!s)return;
- V.innerHTML=`<button onclick="show(tab)">← Back</button><div class="c"><b>${n}</b><div class="big">₹${s.price}</div>${pct(s.change)} today${spark(s.hist,300,160)}<div class="m">Last ${s.hist.length} sessions · High ₹${Math.max(...s.hist)} · Low ₹${Math.min(...s.hist)}</div></div>`+D.picks.filter(x=>x.symbol==n).map(pick).join('');scrollTo(0,0)}
+const table=(t,rows)=>`<div class="c"><b>${t}</b>${rows.map(([k,v])=>`<div class="r"><span class="m">${k}</span><span>${v}</span></div>`).join('')}</div>`;
+function detail(n){const s=(D.stocks||[]).find(x=>x.symbol==n);if(!s||!s.bars)return;const picked=D.picks.some(x=>x.symbol==n);
+ V.innerHTML=`<button onclick="show(tab)">← Back</button><div class="c"><b>${n}</b><div class="big">₹${s.price}</div>${pct(s.change)} today${chart(s)}</div>`+D.picks.filter(x=>x.symbol==n).map(pick).join('')
+ +table(picked?'Trade levels':'Reference levels (not a pick)',[['Stop loss (10-day low)','₹'+s.stop],['Target (2× risk)','₹'+s.target],['Risk from price',s.risk+'%'],['Risk : reward to 52-week high','1 : '+Math.max(s.rr,0)],['Resistance (20-day high)','₹'+s.res]])
+ +table('Patterns',s.patterns.length?s.patterns.map(p=>[p,'Seen']):[['No tracked pattern','']])
+ +table('Technical analysis',[['Trend',s.up?'Uptrend':'Not in uptrend'],['RSI (14)',s.rsi+(s.rsi>70?' overbought':s.rsi<30?' oversold':'')],['20 / 50 / 200 average',`${s.sma20} / ${s.sma50} / ${s.sma200}`],['Daily range (ATR)','₹'+s.atr],['Volume vs 20-day',s.vol+'×'],['1 week',pct(s.week)],['1 month',pct(s.month)],['52-week range',`₹${s.low52} – ₹${s.high52}`]]);scrollTo(0,0)}
 function show(t){tab=t;const S=[...(D.stocks||[])].sort((a,b)=>b.change-a.change);
  $('nav').innerHTML=['Home','Picks','Stocks','More'].map(n=>`<button class="${n==t?'on':''}" onclick="show('${n}')">${n}</button>`).join('');
- if(t=='Home')V.innerHTML=`<div class="c"><div class="m">Today's picks</div><div class="big">${D.picks.length}</div><div class="m">${D.checked} of ${D.total} stocks checked · ${S.filter(s=>s.up).length} in uptrend</div></div><h3>Top movers</h3>`+(S.slice(0,3).map(row).join('')||'<div class="c">Run the scan again to load prices.</div>');
+ if(t=='Home')V.innerHTML=`<div class="c"><div class="m">Today's picks</div><div class="big">${D.picks.length}</div><div class="m">${D.checked} of ${D.total} stocks checked · ${S.filter(s=>s.up).length} in uptrend</div><div class="m">List: ${D.source||'old scan'}</div></div><h3>Top movers</h3>`+(S.slice(0,3).map(row).join('')||'<div class="c">Run the scan again to load prices.</div>');
  if(t=='Picks')V.innerHTML=picks();
- if(t=='Stocks'){V.innerHTML='<input id="q" placeholder="Search stock"><div id="l"></div>';const f=()=>$('l').innerHTML=S.filter(s=>s.symbol.includes($('q').value.toUpperCase())).map(row).join('');$('q').oninput=f;f()}
+ if(t=='Stocks'){V.innerHTML='<input id="q" placeholder="Search stock or pattern"><div id="l"></div>';const f=()=>$('l').innerHTML=S.filter(s=>(s.symbol+' '+(s.patterns||[]).join(' ')+(s.up?' UPTREND':'')).toUpperCase().includes($('q').value.toUpperCase())).map(row).join('');$('q').oninput=f;f()}
  if(t=='More')V.innerHTML=Object.entries(D.stats).map(([n,s])=>`<div class="c"><b>${n}</b><div>${s.trades} past trades · ${Math.round(s.win*100)}% won</div><div>Average ${pct(+(s.avg*100).toFixed(2))} per trade after costs</div></div>`).join('')+`<button class="p" onclick="load(store.get()).catch(()=>alert('Refresh failed'))">Refresh</button><button onclick="store.set('');lock()">Lock and forget passcode</button><p class="m">Signals come from past price patterns. This is not advice and losses are possible.</p>`}
 const saved=store.get();saved?load(saved).catch(()=>lock()):lock();
 </script></body></html>
