@@ -7,7 +7,6 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 import engine as e
 
 _fetch = e.candles
-
 def _retry(api, token):
     for attempt in range(4):
         time.sleep(2 * attempt + 1)
@@ -18,7 +17,6 @@ def _retry(api, token):
         except Exception as ex:
             print(ex)
     return _fetch(api, token)
-
 e.candles = _retry
 
 def encrypt(data, passcode):
@@ -38,7 +36,7 @@ def main():
               if r["exch_seg"] == "NSE" and r["symbol"].endswith("-EQ")}
     symbols = pd.read_csv("shariah.csv").Symbol.str.strip().str.upper()
     history = {k: [] for k in e.STRATEGIES}
-    found, checked = [], 0
+    found, checked, stocks = [], 0, []
     for s in symbols:
         try:
             d = e.candles(api, tokens[s])
@@ -46,6 +44,10 @@ def main():
             if len(d) < 260:
                 continue
             checked += 1
+            c = d.close.astype(float)
+            stocks.append(dict(symbol=s, price=round(c.iloc[-1], 1),
+                change=round((c.iloc[-1] / c.iloc[-2] - 1) * 100, 2),
+                up=bool(e.uptrend(d)), hist=c.iloc[-60:].round(1).tolist()))
             for name, fn in e.STRATEGIES.items():
                 history[name] += e.backtest(d, fn)
                 stop = fn(d.iloc[-251:]) if e.uptrend(d) else None
@@ -68,7 +70,7 @@ def main():
             picks.append(dict(symbol=s, strategy=name, date=date, buy=round(price, 1),
                               stop=round(stop, 1), target=round(price + 2 * risk, 1), qty=qty))
     data = dict(run=str(dt.date.today()), checked=checked, total=len(symbols),
-                stats=stats, picks=picks)
+                stats=stats, picks=picks, stocks=stocks)
     open("site/data.enc", "wb").write(encrypt(data, env["APP_PASSCODE"]))
     e.notify(f"SwingScan: {len(picks)} pick(s), {checked}/{len(symbols)} checked. Open the app.")
 
