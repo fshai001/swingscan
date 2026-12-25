@@ -156,7 +156,7 @@ def debt_to_equity(symbols):
 
 def main():
     env = os.environ
-    api = SmartConnect(api_key=env["ANGEL_API_KEY"])
+        api = SmartConnect(api_key=env["ANGEL_API_KEY"], timeout=30)
     login = api.generateSession(env["ANGEL_CLIENT_ID"], env["ANGEL_PIN"],
                                 pyotp.TOTP(env["ANGEL_TOTP_SECRET"]).now())
     if not login.get("status"):
