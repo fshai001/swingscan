@@ -134,6 +134,26 @@ def summary(r):
     return {"trades": len(r), "win": sum(x > 0 for x in r) / len(r) if r else 0,
             "avg": float(sum(r) / len(r)) if r else 0}
 
+MAX_DE = 32  # debt-to-equity limit, in percent
+
+def debt_to_equity(symbols):
+    try:
+        import yfinance as yf
+    except ImportError:
+        import subprocess, sys
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "yfinance"], check=True)
+        import yfinance as yf
+    out = {}
+    for s in symbols:
+        try:
+            v = yf.Ticker(s + ".NS").info.get("debtToEquity")
+            out[s] = None if v is None else round(float(v), 1)
+        except Exception as ex:
+            print(s, ex)
+            out[s] = None
+        time.sleep(0.5)
+    return out
+
 def main():
     env = os.environ
     api = SmartConnect(api_key=env["ANGEL_API_KEY"])
@@ -202,7 +222,14 @@ def main():
             if qty:
                 picks.append(dict(symbol=s, strategy=n, date=today, buy=price, stop=round(stop, 1),
                                   target=round(price + 2 * risk, 1), qty=qty, hold=st["hold"]))
-    data = dict(run=str(dt.date.today()), checked=checked, total=len(symbols), stats=stats,
+    ratios = debt_to_equity([x["symbol"] for x in stocks])
+    for x in stocks:
+        x["de"] = ratios[x["symbol"]]
+    # unknown debt is never picked; stocks over the limit are removed
+    picks = [p for p in picks if ratios[p["symbol"]] is not None and ratios[p["symbol"]] <= MAX_DE]
+    stocks = [x for x in stocks if x["manual"] or x["de"] is None or x["de"] <= MAX_DE]
+    known = sum(v is not None for v in ratios.values())
+    data = dict(known=known, run=str(dt.date.today()), checked=checked, total=len(symbols), stats=stats,
                 picks=picks, stocks=stocks, source=source, marketUp=market.get(today, False))
     open("site/data.enc", "wb").write(encrypt(data, env["APP_PASSCODE"]))
     e.notify(f"SwingScan: {len(picks)} pick(s), {checked}/{len(symbols)} checked. Open the app.")
